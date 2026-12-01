@@ -761,6 +761,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         FollowSpec()
         NS.QueueScan()
         C_Timer.After(10, function() announceReady = true end)
+        C_Timer.After(8, function() if NS.WarmEnchants then NS.WarmEnchants() end end)
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if arg1 == "player" then NS.QueueScan() end
     elseif event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" then

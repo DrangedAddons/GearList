@@ -35,6 +35,11 @@ local NAMES = {
     [252561] = "Living Crown", [22272] = "Forest's Embrace", [18470] = "Royal Seal of Eldre'Thalas",
     [252551] = "Mender's Leather Gauntlets", [16058] = "Fordring's Seal", [8170] = "Rugged Leather",
     [12803] = "Living Essence", [16204] = "Illusion Dust", [18723] = "Animated Chain Necklace",
+    -- Enchants that come as an item, and what their quests want handed in.
+    [18330] = "Arcanum of Focus", [18333] = "Libram of Focus", [18335] = "Pristine Black Diamond",
+    [14344] = "Large Brilliant Shard", [12753] = "Skin of Shadow",
+    [11645] = "Lesser Arcanum of Voracity", [11647] = "Lesser Arcanum of Voracity", [11737] = "Libram of Voracity",
+    [11754] = "Black Diamond", [11951] = "Whipper Root Tuber", [11563] = "Crystal Force",
 }
 local BOE = { [252561] = true }
 local function Link(id, ench)
@@ -64,6 +69,10 @@ C_Item = {
         return n, Link(id), 4, 60, 60, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 0, 4, 2, BOE[id] and 2 or 1
     end,
     GetItemIconByID = function() return 12345 end,
+    GetItemSpell = function(id) -- the spell an item's use casts
+        local spell = ({ [18330] = 22844, [11645] = 15404, [11647] = 15406 })[id]
+        if spell then return "Use", spell end
+    end,
     GetItemNameByID = function(id) return NAMES[id] end,
     RequestLoadItemDataByID = function() end,
     IsEquippableItem = function() return true end,
@@ -144,11 +153,39 @@ local QITEMS = {
     [18470] = { objectDrops = { 179501 }, questRewards = { 7507 } },
     [272439] = { vendors = { 227853 } },
     [18386] = { vendors = { 3000, 3001 } },                     -- sold, price not known
+    [18330] = { questRewards = { 7484 } },                      -- arcanums: a libram hand-in each
+    [11645] = { questRewards = { 4484 } }, [11647] = { questRewards = { 4484 } },
 }
 ItemDB = setmetatable({}, { __index = function(_, field)
     return function(id) return QITEMS[id] and QITEMS[id][field] or nil end
 end })
+-- Questie finds items by name; its index is built in steps inside the caller's coroutine.
+INDEX_STEPS = 0
+rawset(ItemDB, "BuildNameIndexAsync", function()
+    for _ = 1, 2 do
+        INDEX_STEPS = INDEX_STEPS + 1
+        coroutine.yield()
+    end
+end)
+rawset(ItemDB, "IdsByName", function(name)
+    local ids = {}
+    for id, n in pairs(NAMES) do if n == name then ids[#ids + 1] = id end end
+    table.sort(ids)
+    return #ids > 0 and ids or nil
+end)
+-- The quest's items without amounts, as Questie has them; one quest has its objective text.
+local QOBJECTIVES = {
+    [7484] = { nil, nil, { { 18333, nil, 0 }, { 18335, nil, 0 }, { 14344, nil, 0 }, { 12753, nil, 0 } } },
+    [4484] = { nil, nil, { { 11754, nil, 0 }, { 11737, nil, 0 }, { 11951, nil, 0 }, { 11563, nil, 0 } } },
+}
+local QTEXT = { [7484] = { "Bring a Libram of Focus, 1 Pristine Black Diamond, 4 Large Brilliant Shards, and 2 Skin of Shadow "
+    .. "to Lorekeeper Lydros in Dire Maul to receive an Arcanum of Focus." } }
+MONEY = 10000
+function GetMoney() return MONEY end
+GAME_OBJECTIVES = {}
+C_QuestLog = { GetQuestObjectives = function(id) return GAME_OBJECTIVES[id] end }
 local QUESTS = {
+    [7484] = { "Libram of Focus", 0, 2557 }, [4484] = { "Libram of Voracity", 0, 46 },
     [5944] = { "In Dreams", 0, 28 }, [9001] = { "For the Horde", 178, 0 }, [9002] = { "Penelope's Errand", 77, -22 },
     [9003] = { "For Everyone", 0, 2017 }, [7507] = { "Nostro's Compendium", 0, 2557 },
 }
@@ -156,6 +193,8 @@ QuestDB = {
     name = function(id) return QUESTS[id] and QUESTS[id][1] end,
     requiredRaces = function(id) return QUESTS[id] and QUESTS[id][2] end,
     zoneOrSort = function(id) return QUESTS[id] and QUESTS[id][3] end,
+    objectives = function(id) return QOBJECTIVES[id] end,
+    objectivesText = function(id) return QTEXT[id] end,
 }
 local NPCS = {
     [11486] = { "Prince Tortheldrin", 2557 }, [10439] = { "Ramstein the Gorger", 2017 },
@@ -354,6 +393,73 @@ src = NS.ItemSource(18386, true)
 Check(src.parts[2] == "Stormwind City, Alliance Seller" and src.cost == nil, "questie: your side's vendor when no price is known")
 Check(#NS.ItemSource(272439, true).parts == 1, "questie: no second vendor line when the price is known")
 C_Map = nil
+
+-- Enchants: what one takes and whether you have it
+do
+    local function Has(src, text)
+        for _, line in ipairs(src and src.tip or {}) do
+            if line[1]:find(text, 1, true) then return line end
+        end
+    end
+    Check(INDEX_STEPS == 2, "enchants: Questie's name index is built in steps at login, before the first hover")
+
+    -- A spell an enchanter casts: its recipe's materials (2 Illusion Dust at 90 silver each).
+    local bracer = Entry(18525)
+    local es = NS.EnchSource(bracer, true)
+    Check(Has(es, "Still to get: 2 Illusion Dust") and Has(es, "more than you have") and Has(es, "more than you have")[2] == NS.Money(18000)
+        and not es.ready, "enchants: missing materials are named, with what buying them takes beyond your gold")
+    MONEY = 500000
+    es = NS.EnchSource(bracer, true)
+    Check(Has(es, "Your gold covers buying them") and not Has(es, "more than you have"), "enchants: or that your gold covers them")
+    BAGS[0][7], BAGS[0][8] = Link(16204), Link(16204)
+    es = NS.EnchSource(bracer, true)
+    Check(Has(es, "Ready: you have everything") and not Has(es, "Still to get") and es.ready == true, "enchants: ready with the materials in your bags")
+    Check(not Has(NS.EnchSource(bracer, false), "Ready") and not Has(NS.EnchSource(bracer, false), "(have"),
+        "enchants: no verdict on another character's list")
+    bracer.emark = true
+    Check(not Has(NS.EnchSource(bracer, true), "Ready"), "enchants: no verdict once the enchant is ticked")
+    bracer.emark = nil
+    BAGS[0][7], BAGS[0][8] = nil, nil
+
+    -- An item you use: found by the enchant's name, then how to get the item.
+    local helm = Entry(252561)
+    es = NS.EnchSource(helm, true)
+    Check(es and es.item == 18330 and es.tip[1][1] == "Put on with an item: Arcanum of Focus" and Has(es, "Quest: Libram of Focus"),
+        "enchants: an arcanum is found as an item, with the quest that gives it")
+    Check(Has(es, "To hand in for Libram of Focus:") and Has(es, "  1 Libram of Focus") and Has(es, "  1 Pristine Black Diamond")
+        and Has(es, "  4 Large Brilliant Shard") and Has(es, "  2 Skin of Shadow"), "enchants: hand-in amounts read from the quest's text")
+    Check(Has(es, "Still to get: 1 Libram of Focus, 1 Pristine Black Diamond, 4 Large Brilliant Shard, 2 Skin of Shadow")
+        and Has(es, "No auction price for them"), "enchants: what's still to hand in")
+    BAGS[0][7], BAGS[0][8], BAGS[0][9] = Link(18333), Link(18335), Link(12753)
+    es = NS.EnchSource(helm, true)
+    Check(Has(es, "Still to get: 4 Large Brilliant Shard") and Has(es, "  1 Libram of Focus")[1]:find("40ff40", 1, true)
+        and Has(es, "  4 Large Brilliant Shard")[1]:find("ff6060", 1, true), "enchants: each hand-in item says how many you have")
+    BAGS[0][7], BAGS[0][8], BAGS[0][9] = nil, nil, nil
+    BANK[18330] = 1
+    es = NS.EnchSource(helm, true)
+    Check(es.ready and Has(es, "Ready: you have it in the bank") and #es.tip == 2, "enchants: ready when you have the item itself")
+    BANK[18330] = nil
+
+    -- Five arcanums share one name; the one whose use casts the enchant's spell is the one.
+    local e = { id = 1, name = "Hat", slot = "HEAD", ench = { id = 1510, spell = 15406, name = "Lesser Arcanum of Voracity" } }
+    es = NS.EnchSource(e, true)
+    Check(es and es.item == 11647, "enchants: same-named items are told apart by the spell they cast")
+    Check(Has(es, "  ? Whipper Root Tuber") and Has(es, "can't be called ready") and not Has(es, "Ready:"),
+        "enchants: amounts nobody gives show as ?, and it isn't called ready")
+    -- The game answers: two rows name their item, the other two are matched by their place.
+    GAME_OBJECTIVES[4484] = {
+        { text = "Black Diamond: 0/1", type = "item", numRequired = 1 },
+        { text = "", type = "item", numRequired = 1 },
+        { text = "Whipper Root Tuber: 0/4", type = "item", numRequired = 4 },
+        { text = "", type = "item", numRequired = 4 },
+    }
+    es = NS.EnchSource(e, true)
+    Check(Has(es, "  1 Libram of Voracity") and Has(es, "  4 Whipper Root Tuber") and Has(es, "  4 Crystal Force")
+        and Has(es, "Still to get: 1 Black Diamond, 1 Libram of Voracity, 4 Whipper Root Tuber, 4 Crystal Force"),
+        "enchants: hand-in amounts from the game's own objectives")
+    Check(NS.EnchSource({ id = 2, name = "x", slot = "HEAD", ench = { id = 9, spell = 9, name = "Nothing Has This Name" } }, true) == nil,
+        "enchants: nothing added for an enchant no recipe or item matches")
+end
 
 -- Tooltip note
 local lines = {}

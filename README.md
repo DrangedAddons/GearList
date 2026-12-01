@@ -32,6 +32,15 @@ Tooltips and chat lines still cover every list, whichever spec you're in. Anothe
 
 On your own list, rows you can get where you're standing are washed blue: drops and quest rewards of the dungeon you're in, or sources in the zone you're in (a vendor, a quest, a world boss). The window's title counts them. The Dungeons tab marks the same dungeon. All wings of a dungeon light up together.
 
+## Enchants
+
+Hover an enchant for what it takes and whether you have it.
+
+- An enchant an enchanter casts: its materials with how many you have, then "Ready", or what's still to get, what buying it costs at auction prices and whether your gold covers it. Needs CraftRoute for the recipe and Auctionator for prices.
+- An enchant that comes as an item (an arcanum, an armor kit, a shoulder enchant): the item, "Ready" when it's in your bags or bank, and otherwise where it comes from. For a hand-in quest, such as an arcanum's libram, each item the quest wants with how many you have. Needs Questie, which knows the item and its quest.
+
+Hand-in amounts come from the game's quest objectives or the quest's text. An amount neither gives shows as "?". Counts include the bank.
+
 ## When a listed item drops
 
 A banner comes up above the middle of the screen with the item, the list that wants it and its slot, with a sound and a chat line. It fires when the item is in a loot window you open and when a roll starts for it. Each drop is announced once: opening the corpse again, or the roll popup following the loot window, stays quiet.

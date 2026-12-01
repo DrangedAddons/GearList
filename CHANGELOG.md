@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+- Hovering an enchant says whether you're ready for it. For an enchant an enchanter casts, under the materials: "Ready: you have everything it takes", or what's still to get, what buying it costs at auction prices, and whether your gold covers that.
+- Enchants that come as an item (arcanums, armor kits, shoulder enchants) now have a tooltip too. It names the item and says "Ready" when it's in your bags or bank. When it isn't, it lists where the item comes from: the quest, drop, vendor or recipe, the same as a gear row.
+- For an item from a hand-in quest (an arcanum's libram), each thing the quest wants is listed with how many you have, then what's still to get and whether your gold buys it.
+- The item is found by the enchant's name among CraftRoute's recipes and Questie's items. Hand-in amounts come from the game's own quest objectives, or from the quest's text in Questie; an amount neither gives shows as "?".
+- Counts include your bank. The verdict is only on your own character's lists and is left off an enchant that's already on.
+
 ## 0.13.1
 - Fix: after using DungeonJournal's loot filter, the Dungeons tab listed "Loot Filter Results" as a dungeon, with the same bosses repeated under it, and a row's Details could name it in place of the dungeon. DungeonJournal keeps its filter results and its recipe search in its dungeon table; those pages are skipped now, along with any entry its own dungeon list doesn't have.
 

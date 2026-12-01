@@ -243,7 +243,7 @@ local function AddRecipe(out, r, profName, names, own)
     if out.kinds then out.kinds[#out.parts] = "craft" end
     if #out.parts == 1 then out.icon, out.kind = PROFESSION_ICON[profName] or ICON.craft, "craft" end
     out.tip[#out.tip + 1] = { head, cost }
-    out.recipe = { r = r, prof = profName, mats = total > 0 and total or nil, unpriced = unpriced }
+    out.recipe = { r = r, prof = profName, mats = total > 0 and total or nil, unpriced = unpriced, list = mats, names = names }
     if type(r.pattern) == "string" then
         local from = type(r.src) == "string" and FactionText(r.src) or ""
         if from == "Pattern" or from == "Unknown" then from = "" end
@@ -382,7 +382,7 @@ end
 -- QuestieDB keeps, for every item, the quests that reward it and the creatures,
 -- objects and vendors it comes from. It's read through the globals it sets up
 -- (ItemDB, QuestDB, NpcDB, ObjectDB), one field function per column.
-local questie = {} -- itemID -> { quests = { { name, text, zone } }, drops = { { text, chest, zone } }, world, vendor, vendorZone }
+local questie = {} -- itemID -> { quests = { { id, name, text, zone } }, drops = { { text, chest, zone } }, world, vendor, vendorZone }
 local MAX_DROPPERS = 5 -- dropped by more creatures than this, it's a world drop
 
 local function QField(db, field, id)
@@ -423,7 +423,7 @@ local function Questie(id)
             seen[name] = true
             -- zoneOrSort is a zone ID when positive.
             local zone = AreaName(QField("QuestDB", "zoneOrSort", questID))
-            q.quests[#q.quests + 1] = { name = name, text = Placed(zone, "Quest: " .. name), zone = zone }
+            q.quests[#q.quests + 1] = { id = questID, name = name, text = Placed(zone, "Quest: " .. name), zone = zone }
         end
     end
 
@@ -682,14 +682,275 @@ function NS.ItemSource(id, own)
     return out
 end
 
--- The same for an entry's enchant: the recipe that casts it, when CraftRoute has it.
+---------------------------------------------------------
+--  SECTION: Enchants: what one takes, and whether you have it
+---------------------------------------------------------
+-- An enchant on a list is one of two things. A profession's spell, cast by an
+-- enchanter: it takes the recipe's materials. Or an item you use on the gear
+-- (an arcanum, an armor kit, a shoulder enchant): it takes the item, and the
+-- item comes from a quest hand-in, a recipe, a drop or a vendor like any other.
+--
+-- The export names the enchant and its spell. The item is found by that name,
+-- which it shares, among CraftRoute's recipes and Questie's items, and settled
+-- by the spell the item casts when the game says which that is.
+
+local GREEN, RED, GREY = "|cff40ff40", "|cffff6060", "|cff808080"
+
+-- Adds the verdict for a list of { id, n, price } (n = nil when the amount
+-- isn't known): ready, or what's still to get and whether your gold buys it.
+local function Verdict(tip, mats, names)
+    local missing, cost, unpriced, unknown = {}, 0, 0, 0
+    for _, m in ipairs(mats) do
+        if not m.n then
+            unknown = unknown + 1
+        else
+            local short = m.n - NS.Count(m.id, true)
+            if short > 0 then
+                missing[#missing + 1] = short .. " " .. ItemName(m.id, names)
+                if m.price then cost = cost + m.price * short else unpriced = unpriced + 1 end
+            end
+        end
+    end
+    if #missing == 0 then
+        if unknown == 0 then
+            tip[#tip + 1] = { GREEN .. "Ready: you have everything it takes|r" }
+        else
+            tip[#tip + 1] = { GREY .. "The game hasn't given the amounts marked ?, so this can't be called ready|r" }
+        end
+        return #missing == 0 and unknown == 0
+    end
+    tip[#tip + 1] = { RED .. "Still to get: " .. table.concat(missing, ", ") .. "|r" }
+    local noPrice = unpriced > 0 and (" (%d of them with no auction price)"):format(unpriced) or ""
+    if cost > 0 then
+        local gold = (GetMoney and GetMoney()) or 0
+        if gold >= cost then
+            tip[#tip + 1] = { GREEN .. "Your gold covers buying them|r" .. noPrice, Money(cost) }
+        else
+            tip[#tip + 1] = { RED .. "Buying them takes " .. Money(cost - gold) .. " more than you have|r" .. noPrice, Money(cost) }
+        end
+    elseif unpriced > 0 then
+        tip[#tip + 1] = { GREY .. "No auction price for them|r" }
+    end
+    return false
+end
+
+-- Questie's item names, indexed. The index is a pass over every item, so it's
+-- built a few hundred at a time between frames where Questie offers that.
+local indexState -- nil = not asked for, "building", "ready"
+local function StartIndex()
+    if indexState then return end
+    local db = _G.ItemDB
+    if type(db) ~= "table" or type(db.IdsByName) ~= "function" then return end
+    if type(db.BuildNameIndexAsync) ~= "function" then
+        indexState = "ready"
+        return
+    end
+    indexState = "building"
+    local co = coroutine.create(function() db.BuildNameIndexAsync(400) end)
+    local function Step()
+        local ok = coroutine.resume(co)
+        if ok and coroutine.status(co) ~= "dead" then
+            C_Timer.After(0, Step)
+            return
+        end
+        indexState = "ready" -- after an error IdsByName builds it in one go instead
+        NS.Changed()
+    end
+    Step()
+end
+
+-- The items that put this enchant on: every item sharing its name, cut down to
+-- those whose use casts the enchant's spell once the game has told us any.
+local function Appliers(ench)
+    local ids, seen = {}, {}
+    local function Add(id)
+        if type(id) == "number" and not seen[id] then
+            seen[id] = true
+            ids[#ids + 1] = id
+        end
+    end
+    for _, p in pairs(Professions() or {}) do
+        for _, r in pairs(type(p.recipes) == "table" and p.recipes or {}) do
+            if type(r) == "table" and r.name == ench.name then Add(r.item) end
+        end
+    end
+    StartIndex()
+    if indexState == "ready" then
+        local found = QField("ItemDB", "IdsByName", ench.name)
+        for _, id in ipairs(type(found) == "table" and found or {}) do Add(id) end
+    end
+    local GetSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+    if ench.spell and GetSpell and #ids > 1 then
+        local exact = {}
+        for _, id in ipairs(ids) do
+            local ok, _, spell = pcall(GetSpell, id)
+            if ok and spell == ench.spell then exact[#exact + 1] = id end
+        end
+        if #exact > 0 then return exact end
+    end
+    return ids
+end
+
+-- What a quest wants handed in: { { id, n, price }, ... }. Questie knows the
+-- items but not how many. The amounts come from the game's own objectives for
+-- the quest when it gives them (asking also makes it fetch them for next
+-- time), else from the quest's objective text ("4 Large Brilliant Shards").
+local handIns = {} -- questID -> list, kept once every amount is known for sure
+local function HandIns(questID)
+    if handIns[questID] then return handIns[questID] end
+    local list, seen = {}, {}
+    local function Add(id)
+        if type(id) == "number" and id > 0 and not seen[id] then
+            seen[id] = true
+            list[#list + 1] = { id = id, price = AHPrice(id) }
+        end
+    end
+    local objectives = QField("QuestDB", "objectives", questID)
+    for _, it in ipairs(type(objectives) == "table" and type(objectives[3]) == "table" and objectives[3] or {}) do
+        Add(type(it) == "table" and it[1])
+    end
+    for _, id in ipairs(QField("QuestDB", "requiredSourceItems", questID) or {}) do Add(id) end
+    if #list == 0 then return list end
+
+    local rows = {}
+    if C_QuestLog and C_QuestLog.GetQuestObjectives then
+        local ok, got = pcall(C_QuestLog.GetQuestObjectives, questID)
+        for _, row in ipairs(ok and type(got) == "table" and got or {}) do
+            if type(row) == "table" and row.type == "item" and type(row.numRequired) == "number" and row.numRequired > 0 then
+                rows[#rows + 1] = row
+            end
+        end
+    end
+    local text = ""
+    local lines = QField("QuestDB", "objectivesText", questID)
+    if type(lines) == "table" then text = table.concat(lines, " "):lower() elseif type(lines) == "string" then text = lines:lower() end
+
+    -- A game row that names the item is that item's.
+    local used, left = {}, {}
+    for _, m in ipairs(list) do
+        local name = ItemName(m.id):lower()
+        for r, row in ipairs(rows) do
+            if not used[r] and type(row.text) == "string" and row.text:lower():find(name, 1, true) then
+                m.n, used[r] = row.numRequired, true
+                break
+            end
+        end
+        if not m.n then left[#left + 1] = m end
+    end
+    -- The rows nothing claimed go to the items still without an amount, in
+    -- order (Questie lists them as the game does), when there's one each.
+    local spare = {}
+    for r, row in ipairs(rows) do
+        if not used[r] then spare[#spare + 1] = row end
+    end
+    local byPlace = #left > 0 and #spare == #left
+    if byPlace then
+        for i, m in ipairs(left) do m.n = spare[i].numRequired end
+    end
+
+    local known = 0
+    for _, m in ipairs(list) do
+        if not m.n then
+            local name = ItemName(m.id):lower()
+            local at = text:find(name, 1, true)
+            local before = at and text:sub(1, at - 1)
+            if before then
+                m.n = tonumber(before:match("(%d+)%s+$"))
+                    or ((before:match("%f[%a]an?%s+$") or before:match("%f[%a]the%s+$")) and 1) or nil
+            end
+        end
+        if m.n then known = known + 1 end
+    end
+    -- Matched by place is asked again next time, in case the names settle it then.
+    if known == #list and not byPlace then handIns[questID] = list end
+    return list
+end
+
+local function ApplierSource(ench, own, check)
+    local ids = Appliers(ench)
+    if #ids == 0 then
+        if indexState == "building" then
+            return { parts = {}, costs = {}, tip = { { GREY .. "Looking up the item this comes as. Hover again in a moment.|r" } } }
+        end
+        return nil
+    end
+    local id = ids[1]
+    local out = { parts = {}, tip = {}, costs = {}, item = id }
+    out.tip[1] = { "Put on with an item: " .. ItemName(id) }
+    if own then
+        local have, carried = 0, 0
+        for _, i in ipairs(ids) do
+            have, carried = have + NS.Count(i, true), carried + NS.Count(i)
+        end
+        if have > 0 then
+            out.ready = true
+            out.tip[2] = { GREEN .. "Ready: you have it" .. (carried > 0 and "" or " in the bank") .. "|r" }
+            return out
+        end
+    end
+
+    -- Not in hand: where the item comes from, the same as a gear row would say.
+    local src = NS.ItemSource(id, own)
+    for _, line in ipairs(src.tip) do out.tip[#out.tip + 1] = line end
+    if check and src.recipe and #src.recipe.list > 0 then Verdict(out.tip, src.recipe.list, src.recipe.names) end
+    if check and src.auction then
+        local gold = (GetMoney and GetMoney()) or 0
+        if gold >= src.auction then
+            out.tip[#out.tip + 1] = { GREEN .. "Your gold covers the auction price|r" }
+        else
+            out.tip[#out.tip + 1] = { RED .. "The auction price is " .. Money(src.auction - gold) .. " more than you have|r" }
+        end
+    end
+
+    local q = Questie(id)
+    for n, quest in ipairs(q and q.quests or {}) do
+        if n > 2 then break end
+        local items = HandIns(quest.id)
+        if #items > 0 then
+            out.tip[#out.tip + 1] = { "To hand in for " .. quest.name .. ":" }
+            for _, m in ipairs(items) do
+                local left = ("  %s %s"):format(m.n and tostring(m.n) or "?", ItemName(m.id))
+                if own then
+                    local count = NS.Count(m.id, true)
+                    left = left .. (m.n and Have(count, m.n) or (" " .. GREY .. "(have " .. count .. ")|r"))
+                end
+                out.tip[#out.tip + 1] = { left, m.price and Money(m.price * (m.n or 1)) or (GREY .. "no price|r") }
+            end
+            if check then Verdict(out.tip, items) end
+        end
+    end
+    if #out.tip == 1 then out.tip[2] = { GREY .. "No source on record for it.|r" } end
+    return out
+end
+
+-- For the enchant half of a row. own = the list is this character's, so what
+-- you have counts; the verdict is left off an enchant that's already on.
 function NS.EnchSource(e, own)
     if not e.ench then return nil end
+    local check = own and not NS.EnchDone(e)
     local r, profName, names = RecipeForSpell(e.ench.spell)
-    if not r then return nil end
-    local out = { parts = {}, tip = {}, costs = {} }
-    AddRecipe(out, r, profName, names, own)
-    return out
+    if r then
+        local out = { parts = {}, tip = {}, costs = {} }
+        AddRecipe(out, r, profName, names, own)
+        if check and #out.recipe.list > 0 then out.ready = Verdict(out.tip, out.recipe.list, names) end
+        return out
+    end
+    return ApplierSource(e.ench, own, check)
+end
+
+-- Starts the name index early when a list has an enchant that isn't a recipe,
+-- so the first hover doesn't have to wait for it.
+function NS.WarmEnchants()
+    for _, sets in pairs(NS.db and NS.db.sets or {}) do
+        for _, set in ipairs(sets) do
+            for _, e in ipairs(set.items) do
+                if e.ench and not RecipeForSpell(e.ench.spell) then
+                    StartIndex()
+                    return
+                end
+            end
+        end
+    end
 end
 
 ---------------------------------------------------------
