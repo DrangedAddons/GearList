@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0
+- The enchant tooltip lists reagents the way TooltipExtras does on a recipe link. The spell's own "Reagents:" line is replaced by a priced list: a row per reagent ("3 x Greater Nether Essence (1g 63s 97c)") with its cost in a column that lines up, then a ruled Total. The spell's description follows, then the profession and skill, the formula's seller and the verdict.
+- On your own list a row is red while you're short and green once you have enough, with how many you have after it.
+- A libram's hand-in items use the same list, and so do the materials on a crafted item's tooltip.
+- Material prices are the cheaper of the auction price and the vendor price Auctionator has seen, so vendor-sold reagents are priced.
+
 ## 0.14.0
 - Hovering an enchant says whether you're ready for it. For an enchant an enchanter casts, under the materials: "Ready: you have everything it takes", or what's still to get, what buying it costs at auction prices, and whether your gold covers that.
 - Enchants that come as an item (arcanums, armor kits, shoulder enchants) now have a tooltip too. It names the item and says "Ready" when it's in your bags or bank. When it isn't, it lists where the item comes from: the quest, drop, vendor or recipe, the same as a gear row.

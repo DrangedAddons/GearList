@@ -36,7 +36,7 @@ On your own list, rows you can get where you're standing are washed blue: drops 
 
 Hover an enchant for what it takes and whether you have it.
 
-- An enchant an enchanter casts: its materials with how many you have, then "Ready", or what's still to get, what buying it costs at auction prices and whether your gold covers it. Needs CraftRoute for the recipe and Auctionator for prices.
+- An enchant an enchanter casts: the spell's Reagents line becomes a priced list, a row per reagent with the price each, how many you have and its cost, then a Total. Under the description: "Ready", or what's still to get, what buying it costs and whether your gold covers it. Needs CraftRoute for the recipe and Auctionator for prices.
 - An enchant that comes as an item (an arcanum, an armor kit, a shoulder enchant): the item, "Ready" when it's in your bags or bank, and otherwise where it comes from. For a hand-in quest, such as an arcanum's libram, each item the quest wants with how many you have. Needs Questie, which knows the item and its quest.
 
 Hand-in amounts come from the game's quest objectives or the quest's text. An amount neither gives shows as "?". Counts include the bank.

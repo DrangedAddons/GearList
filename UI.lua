@@ -76,7 +76,9 @@ local function AddSourceLines(src)
     if not src or #src.tip == 0 then return false end
     GameTooltip:AddLine(" ")
     for _, line in ipairs(src.tip) do
-        if line[2] then
+        if line.table then
+            NS.TipTable(GameTooltip, line.table)
+        elseif line[2] then
             GameTooltip:AddDoubleLine(line[1], line[2], 1, 1, 1, 1, 1, 1)
         else
             GameTooltip:AddLine(line[1], 1, 1, 1, true)
@@ -101,13 +103,60 @@ local function RowEnter(row)
     GameTooltip:Show()
 end
 
+-- While an enchant's tooltip is up: { owner = its hit frame, table = the priced
+-- reagent list }. The list takes the place of the spell's own "Reagents:" line,
+-- the way TooltipExtras does it on a recipe link.
+local enchTip
+
+local function Uncoloured(text)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+-- Called for each plain line of a tooltip before the game adds it. Returns
+-- true to leave the game's line out.
+local function OnSpellLine(tooltip, line)
+    local a = enchTip
+    if not (a and a.table) or tooltip ~= GameTooltip or tooltip:GetOwner() ~= a.owner then return end
+    if type(line) ~= "table" or type(line.leftText) ~= "string" then return end
+    local text = Uncoloured(line.leftText)
+    if a.pending then
+        -- A bare "Reagents:" header has its list on the next line: skip that too, if it is the list.
+        a.pending = nil
+        local first = a.table.rows[1]
+        return first ~= nil and text:find(first.name, 1, true) ~= nil or nil
+    end
+    local prefix = NS.REAGENTS
+    if text:sub(1, #prefix) ~= prefix then return end
+    NS.TipTable(tooltip, a.table)
+    tooltip:AddLine(" ") -- gap before the effect text
+    a.drawn = true
+    if (text:sub(#prefix + 1):gsub("|n", "")):match("^%s*$") then a.pending = true end
+    return true
+end
+
+if TooltipDataProcessor and TooltipDataProcessor.AddLinePreCall then
+    -- Line hooks are per line type; the reagent line is a plain line (type None).
+    local plain = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.None or 0
+    TooltipDataProcessor.AddLinePreCall(plain, function(tooltip, line)
+        local ok, skip = pcall(OnSpellLine, tooltip, line)
+        return ok and skip or nil
+    end)
+end
+
 local function EnchEnter(hit)
     local e = hit:GetParent().item
     if not (e and e.ench) then return end
+    local src = NS.EnchSource(e, Own())
+    enchTip = { owner = hit, table = src and src.reagents }
     GameTooltip:SetOwner(hit, "ANCHOR_RIGHT")
     local ok = e.ench.spell and pcall(GameTooltip.SetSpellByID, GameTooltip, e.ench.spell)
     if not ok or GameTooltip:NumLines() == 0 then GameTooltip:SetText(e.ench.name, 1, 1, 1) end
-    AddSourceLines(NS.EnchSource(e, Own()))
+    -- The spell's tooltip had no Reagents line to swap (or line hooks aren't there): the list goes under it.
+    if enchTip.table and not enchTip.drawn then
+        GameTooltip:AddLine(" ")
+        NS.TipTable(GameTooltip, enchTip.table)
+    end
+    AddSourceLines(src)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("|cffffd100Right-click|r to tick or untick by hand", 1, 1, 1)
     GameTooltip:Show()
@@ -205,7 +254,10 @@ local function Decorate(row)
     row.enchHit:SetPoint("BOTTOMRIGHT", 0, 0)
     row.enchHit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row.enchHit:SetScript("OnEnter", EnchEnter)
-    row.enchHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row.enchHit:SetScript("OnLeave", function()
+        enchTip = nil
+        GameTooltip:Hide()
+    end)
     row.enchHit:SetScript("OnClick", EnchClick)
 
     row:SetScript("OnEnter", RowEnter)

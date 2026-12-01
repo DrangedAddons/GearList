@@ -58,6 +58,20 @@ local function AHPrice(id)
     if ok and type(price) == "number" and price > 0 then return price end
 end
 
+-- What one costs to buy for a recipe or a hand-in: the cheaper of the auction
+-- price and the vendor price Auctionator saw at a merchant (thread, dye, rods).
+local function BuyPrice(id)
+    local ah = AHPrice(id)
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    local vendor
+    if api and api.GetVendorPriceByItemID then
+        local ok, p = pcall(api.GetVendorPriceByItemID, ADDON, id)
+        if ok and type(p) == "number" and p > 0 then vendor = p end
+    end
+    if ah and vendor then return math.min(ah, vendor) end
+    return ah or vendor
+end
+
 local function ItemName(id, names)
     local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
     if not name and C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
@@ -221,38 +235,48 @@ local function RecipeForSpell(spell)
     end
 end
 
--- Adds a recipe to out: one short part, then tooltip lines for the pattern and each material.
-local function AddRecipe(out, r, profName, names, own)
+-- "Reagents:" in the client's own words, from its format string ("Reagents: |n%s").
+local REAGENTS = (type(SPELL_REAGENTS) == "string" and SPELL_REAGENTS:match("^([^:]+:)")) or "Reagents:"
+NS.REAGENTS = REAGENTS
+
+-- A priced list for NS.TipTable from { { id, n, price }, ... }; have counts on your own list.
+local function ReagentTable(title, mats, names, own)
+    local rows = {}
+    for _, m in ipairs(mats) do
+        rows[#rows + 1] = { n = m.n, name = ItemName(m.id, names), each = m.price, have = own and NS.Count(m.id, true) or nil }
+    end
+    return { title = title, rows = rows }
+end
+
+-- Adds a recipe to out: one short part, a tooltip line for the profession and
+-- one for the pattern, and the materials as a priced table. The table goes in
+-- the tooltip lines when inline, else in out.reagents for the caller to place.
+local function AddRecipe(out, r, profName, names, own, inline)
     local total, unpriced = 0, 0
     local mats = {}
     for _, m in ipairs(type(r.reagents) == "table" and r.reagents or {}) do
         local id, n = m[1], m[2] or 1
         if type(id) == "number" then
-            local price = AHPrice(id)
+            local price = BuyPrice(id)
             if price then total = total + price * n else unpriced = unpriced + 1 end
             mats[#mats + 1] = { id = id, n = n, price = price }
         end
     end
     -- A profession and skill already says "made"; no label in front.
     local head = profName .. (r.learn and (" " .. r.learn) or "")
-    local cost
-    if #mats > 0 and total > 0 then
-        cost = Money(total) .. (unpriced > 0 and "+" or "") .. " (Materials)"
-    end
     out.parts[#out.parts + 1] = head
     if out.kinds then out.kinds[#out.parts] = "craft" end
     if #out.parts == 1 then out.icon, out.kind = PROFESSION_ICON[profName] or ICON.craft, "craft" end
-    out.tip[#out.tip + 1] = { head, cost }
+    out.tip[#out.tip + 1] = { head }
     out.recipe = { r = r, prof = profName, mats = total > 0 and total or nil, unpriced = unpriced, list = mats, names = names }
     if type(r.pattern) == "string" then
         local from = type(r.src) == "string" and FactionText(r.src) or ""
         if from == "Pattern" or from == "Unknown" then from = "" end
         out.tip[#out.tip + 1] = { "  " .. r.pattern, from ~= "" and from or nil }
     end
-    for _, m in ipairs(mats) do
-        local left = ("  %d %s"):format(m.n, ItemName(m.id, names))
-        if own then left = left .. Have(NS.Count(m.id, true), m.n) end
-        out.tip[#out.tip + 1] = { left, m.price and Money(m.price * m.n) or "|cff808080no price|r" }
+    if #mats > 0 then
+        local t = ReagentTable(REAGENTS, mats, names, own)
+        if inline then out.tip[#out.tip + 1] = { table = t } else out.reagents = t end
     end
 end
 
@@ -523,7 +547,8 @@ end
 -- short text. For sorting by cost: costSort = { group, name, amount }, group 1
 -- currencies, 2 token items, 3 gold. places = every dungeon or zone it can be
 -- got in, for NS.IsHere. For the tooltip:
--- tip = { { left, right }, ... }. And the pieces themselves: vendor,
+-- tip = { { left, right }, ... }, where a line can instead be { table = t }, a
+-- priced list for NS.TipTable. And the pieces themselves: vendor,
 -- recipe ({ r, prof, mats, unpriced }), journal, auction (price), reqs, and
 -- plan: "vendor", or the cheaper of "craft" and "auction".
 function NS.ItemSource(id, own)
@@ -590,7 +615,7 @@ function NS.ItemSource(id, own)
     end
 
     local r, profName, names = RecipeForItem(id)
-    if r then AddRecipe(out, r, profName, names, own) end
+    if r then AddRecipe(out, r, profName, names, own, true) end
 
     out.journal = Journal(id)
     for n, j in ipairs(out.journal or {}) do
@@ -802,7 +827,7 @@ local function HandIns(questID)
     local function Add(id)
         if type(id) == "number" and id > 0 and not seen[id] then
             seen[id] = true
-            list[#list + 1] = { id = id, price = AHPrice(id) }
+            list[#list + 1] = { id = id, price = BuyPrice(id) }
         end
     end
     local objectives = QField("QuestDB", "objectives", questID)
@@ -907,15 +932,7 @@ local function ApplierSource(ench, own, check)
         if n > 2 then break end
         local items = HandIns(quest.id)
         if #items > 0 then
-            out.tip[#out.tip + 1] = { "To hand in for " .. quest.name .. ":" }
-            for _, m in ipairs(items) do
-                local left = ("  %s %s"):format(m.n and tostring(m.n) or "?", ItemName(m.id))
-                if own then
-                    local count = NS.Count(m.id, true)
-                    left = left .. (m.n and Have(count, m.n) or (" " .. GREY .. "(have " .. count .. ")|r"))
-                end
-                out.tip[#out.tip + 1] = { left, m.price and Money(m.price * (m.n or 1)) or (GREY .. "no price|r") }
-            end
+            out.tip[#out.tip + 1] = { table = ReagentTable("To hand in for " .. quest.name .. ":", items, nil, own) }
             if check then Verdict(out.tip, items) end
         end
     end

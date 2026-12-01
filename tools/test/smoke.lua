@@ -78,7 +78,7 @@ C_Item = {
     IsEquippableItem = function() return true end,
 }
 Enum = { TooltipDataType = { Item = 0 } }
-TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) TIP_HOOK = fn end }
+TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) TIP_HOOK = fn end, AddLinePreCall = function(_, fn) LINE_HOOK = fn end }
 C_TooltipInfo = {
     GetItemByID = function(id)
         if id ~= 272413 then return { lines = { { leftText = "x" }, { leftText = "Requires Level 60" } } } end
@@ -249,7 +249,7 @@ local SAMPLE = ReadFile(HERE .. "/sample.json")
 -- Load
 ---------------------------------------------------------
 local NS = LoadAddon(ADDON_DIR, "GearList", {
-    "Theme.lua", "Widgets.lua", "Window.lua", "Json.lua", "Core.lua", "Data/Vendors.lua", "Sources.lua", "UI.lua", "Drops.lua", "Import.lua", "Config.lua",
+    "Theme.lua", "Widgets.lua", "Window.lua", "Json.lua", "Core.lua", "Data/Vendors.lua", "Sources.lua", "TipTable.lua", "UI.lua", "Drops.lua", "Import.lua", "Config.lua",
 })
 
 -- JSON reader
@@ -341,11 +341,24 @@ src = NS.ItemSource(252561, true)
 local all = table.concat(src.parts, " | ")
 Check(all == "Leatherworking 300 | BoE" and src.plan == "craft" and src.cost:find(" %(Materials%)$") and src.cost:find(NS.ShortMoney(500000), 1, true) == 1,
     "sources: crafted and BoE, cost is the cheaper route (" .. src.cost .. ")")
+-- A priced list among the tooltip lines, and one of its rows by name.
+function TipTableOf(source, title)
+    for _, l in ipairs(source and source.tip or {}) do
+        if l.table and (not title or l.table.title == title) then return l.table end
+    end
+end
+function TRow(t, name)
+    for _, r in ipairs(t and t.rows or {}) do if r.name == name then return r end end
+end
 local tip = {}
-for _, l in ipairs(src.tip) do tip[#tip + 1] = l[1] .. " = " .. tostring(l[2]) end
+for _, l in ipairs(src.tip) do
+    if not l.table then tip[#tip + 1] = l[1] .. " = " .. tostring(l[2]) end
+end
 tip = table.concat(tip, "\n")
 Check(tip:find("Elf Vendor", 1, true) and not tip:find("Orc Vendor", 1, true), "sources: pattern seller for your faction only")
-Check(tip:find("20 Rugged Leather", 1, true) and tip:find("no price", 1, true), "sources: materials listed, unpriced one marked")
+local mats = TipTableOf(src)
+Check(mats and mats.title == "Reagents:" and #mats.rows == 3 and TRow(mats, "Rugged Leather").n == 20 and TRow(mats, "Rugged Leather").each == 5000
+    and TRow(mats, "Rugged Leather").have == 0 and TRow(mats, "item 99999").each == nil, "sources: materials as a priced list, the unpriced one without a price")
 src = NS.ItemSource(18723, true)
 Check(src.parts[1] == "Stratholme, Ramstein the Gorger" and src.icon == NS.SOURCE_ICON.drop, "sources: dungeon drop, dungeon first, skull icon")
 src = NS.ItemSource(13178, true)
@@ -398,7 +411,7 @@ C_Map = nil
 do
     local function Has(src, text)
         for _, line in ipairs(src and src.tip or {}) do
-            if line[1]:find(text, 1, true) then return line end
+            if line[1] and line[1]:find(text, 1, true) then return line end
         end
     end
     Check(INDEX_STEPS == 2, "enchants: Questie's name index is built in steps at login, before the first hover")
@@ -406,6 +419,9 @@ do
     -- A spell an enchanter casts: its recipe's materials (2 Illusion Dust at 90 silver each).
     local bracer = Entry(18525)
     local es = NS.EnchSource(bracer, true)
+    local dust = TRow(es.reagents, "Illusion Dust")
+    Check(es.reagents.title == "Reagents:" and dust.n == 2 and dust.each == 9000 and dust.have == 0 and not TipTableOf(es),
+        "enchants: an enchanter's materials as a priced list, kept apart for the spell's Reagents line")
     Check(Has(es, "Still to get: 2 Illusion Dust") and Has(es, "more than you have") and Has(es, "more than you have")[2] == NS.Money(18000)
         and not es.ready, "enchants: missing materials are named, with what buying them takes beyond your gold")
     MONEY = 500000
@@ -414,8 +430,8 @@ do
     BAGS[0][7], BAGS[0][8] = Link(16204), Link(16204)
     es = NS.EnchSource(bracer, true)
     Check(Has(es, "Ready: you have everything") and not Has(es, "Still to get") and es.ready == true, "enchants: ready with the materials in your bags")
-    Check(not Has(NS.EnchSource(bracer, false), "Ready") and not Has(NS.EnchSource(bracer, false), "(have"),
-        "enchants: no verdict on another character's list")
+    Check(TRow(es.reagents, "Illusion Dust").have == 2 and not Has(NS.EnchSource(bracer, false), "Ready")
+        and TRow(NS.EnchSource(bracer, false).reagents, "Illusion Dust").have == nil, "enchants: no counts or verdict on another character's list")
     bracer.emark = true
     Check(not Has(NS.EnchSource(bracer, true), "Ready"), "enchants: no verdict once the enchant is ticked")
     bracer.emark = nil
@@ -426,14 +442,16 @@ do
     es = NS.EnchSource(helm, true)
     Check(es and es.item == 18330 and es.tip[1][1] == "Put on with an item: Arcanum of Focus" and Has(es, "Quest: Libram of Focus"),
         "enchants: an arcanum is found as an item, with the quest that gives it")
-    Check(Has(es, "To hand in for Libram of Focus:") and Has(es, "  1 Libram of Focus") and Has(es, "  1 Pristine Black Diamond")
-        and Has(es, "  4 Large Brilliant Shard") and Has(es, "  2 Skin of Shadow"), "enchants: hand-in amounts read from the quest's text")
+    local hand = TipTableOf(es, "To hand in for Libram of Focus:")
+    Check(hand and TRow(hand, "Libram of Focus").n == 1 and TRow(hand, "Pristine Black Diamond").n == 1
+        and TRow(hand, "Large Brilliant Shard").n == 4 and TRow(hand, "Skin of Shadow").n == 2, "enchants: hand-in amounts read from the quest's text")
     Check(Has(es, "Still to get: 1 Libram of Focus, 1 Pristine Black Diamond, 4 Large Brilliant Shard, 2 Skin of Shadow")
         and Has(es, "No auction price for them"), "enchants: what's still to hand in")
     BAGS[0][7], BAGS[0][8], BAGS[0][9] = Link(18333), Link(18335), Link(12753)
     es = NS.EnchSource(helm, true)
-    Check(Has(es, "Still to get: 4 Large Brilliant Shard") and Has(es, "  1 Libram of Focus")[1]:find("40ff40", 1, true)
-        and Has(es, "  4 Large Brilliant Shard")[1]:find("ff6060", 1, true), "enchants: each hand-in item says how many you have")
+    hand = TipTableOf(es, "To hand in for Libram of Focus:")
+    Check(Has(es, "Still to get: 4 Large Brilliant Shard") and TRow(hand, "Libram of Focus").have == 1
+        and TRow(hand, "Large Brilliant Shard").have == 0, "enchants: each hand-in item says how many you have")
     BAGS[0][7], BAGS[0][8], BAGS[0][9] = nil, nil, nil
     BANK[18330] = 1
     es = NS.EnchSource(helm, true)
@@ -444,7 +462,8 @@ do
     local e = { id = 1, name = "Hat", slot = "HEAD", ench = { id = 1510, spell = 15406, name = "Lesser Arcanum of Voracity" } }
     es = NS.EnchSource(e, true)
     Check(es and es.item == 11647, "enchants: same-named items are told apart by the spell they cast")
-    Check(Has(es, "  ? Whipper Root Tuber") and Has(es, "can't be called ready") and not Has(es, "Ready:"),
+    Check(TRow(TipTableOf(es), "Whipper Root Tuber") and TRow(TipTableOf(es), "Whipper Root Tuber").n == nil
+        and Has(es, "can't be called ready") and not Has(es, "Ready:"),
         "enchants: amounts nobody gives show as ?, and it isn't called ready")
     -- The game answers: two rows name their item, the other two are matched by their place.
     GAME_OBJECTIVES[4484] = {
@@ -454,7 +473,8 @@ do
         { text = "", type = "item", numRequired = 4 },
     }
     es = NS.EnchSource(e, true)
-    Check(Has(es, "  1 Libram of Voracity") and Has(es, "  4 Whipper Root Tuber") and Has(es, "  4 Crystal Force")
+    hand = TipTableOf(es, "To hand in for Libram of Voracity:")
+    Check(TRow(hand, "Libram of Voracity").n == 1 and TRow(hand, "Whipper Root Tuber").n == 4 and TRow(hand, "Crystal Force").n == 4
         and Has(es, "Still to get: 1 Black Diamond, 1 Libram of Voracity, 4 Whipper Root Tuber, 4 Crystal Force"),
         "enchants: hand-in amounts from the game's own objectives")
     Check(NS.EnchSource({ id = 2, name = "x", slot = "HEAD", ench = { id = 9, spell = 9, name = "Nothing Has This Name" } }, true) == nil,
@@ -769,6 +789,57 @@ Check(not T[1]:IsShown() and not T[2]:IsShown() and NS.SpecCount(KEY) == 1, "spe
 SlashCmdList.GEARLIST("import")
 Check(not GearListImport.specDD:IsEnabled() and GearListImport.specDD.text:GetText() == "Either spec", "import: spec choice greyed out with one spec")
 GearListImport:Hide()
+
+-- Enchant tooltip: the priced list takes the place of the spell's own Reagents line
+do
+    local out, owner = {}, nil
+    GameTooltip.SetOwner = function(_, o) owner, out = o, {} end
+    GameTooltip.GetOwner = function() return owner end
+    GameTooltip.NumLines = function() return #out end
+    GameTooltip.AddLine = function(_, l) out[#out + 1] = tostring(l) end
+    GameTooltip.AddDoubleLine = function(_, l, r) out[#out + 1] = tostring(l) end
+    GameTooltip.SetText = function(_, l) out[#out + 1] = tostring(l) end
+    -- The game adding a spell's lines, each offered to the line hook first.
+    local function Spell(lines)
+        GameTooltip.SetSpellByID = function(self)
+            for _, text in ipairs(lines or {}) do
+                if not LINE_HOOK(self, { leftText = text }) then self:AddLine(text) end
+            end
+        end
+    end
+    local function At(text)
+        for i, l in ipairs(out) do
+            if l:find(text, 1, true) then return i end
+        end
+    end
+    NS.ShowMain(KEY, "resto")
+    local hit
+    for _, r in ipairs(list.rows) do
+        if r.item == Entry(18525) then hit = r.enchHit end
+    end
+    MONEY = 10000
+
+    Spell({ "Enchant Bracer - Healing Power", "Tools: Runed Arcanite Rod", "Reagents: |n|cffff2020Illusion Dust (2)|r", "Permanently enchant bracers." })
+    hit:GetScript("OnEnter")(hit)
+    Check(out[1] == "Enchant Bracer - Healing Power" and out[2] == "Tools: Runed Arcanite Rod" and out[3] == "Reagents:"
+        and out[4]:find("  2 x Illusion Dust", 1, true) and out[4]:find("(have 0)", 1, true) and out[5] == "  Total"
+        and out[6] == " " and out[7] == "Permanently enchant bracers.", "enchant tooltip: priced list where the spell's Reagents line was")
+    Check(not At("Illusion Dust (2)") and At("Enchanting 300") > 7 and At("Still to get: 2 Illusion Dust") > At("Enchanting 300")
+        and At("Right-click"), "enchant tooltip: the game's list is gone, the profession and verdict follow the description")
+
+    Spell({ "Enchant Bracer - Healing Power", "Reagents:", "Illusion Dust (2)", "Permanently enchant bracers." })
+    hit:GetScript("OnEnter")(hit)
+    Check(out[2] == "Reagents:" and out[4] == "  Total" and out[6] == "Permanently enchant bracers." and not At("Illusion Dust (2)"),
+        "enchant tooltip: a header with its list on the next line is swapped the same way")
+
+    Spell(nil)
+    hit:GetScript("OnEnter")(hit)
+    Check(out[1] == "Enchant Bracer - Healing Power" and out[2] == " " and out[3] == "Reagents:" and out[5] == "  Total",
+        "enchant tooltip: with no spell tooltip the list goes under the name")
+
+    hit:GetScript("OnLeave")(hit)
+    Check(not LINE_HOOK(GameTooltip, { leftText = "Reagents: |nIllusion Dust (2)" }), "enchant tooltip: other spell tooltips are left alone")
+end
 
 -- Drops: a banner, a sound and a chat line when a listed item turns up as loot
 local NOW = 1000
