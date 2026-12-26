@@ -398,11 +398,12 @@ local function RenderDungeon(row, d)
         row.band:SetShown(d.here == true)
         row.band:SetColorTexture(0.25, 0.6, 1, 0.14)
         row.boss:SetText(d.first and d.who or "")
-        row.icon:SetTexture(ItemIcon(d.e.id))
+        -- What drops here is the piece a quest trades for the listed one: that piece leads.
+        row.icon:SetTexture(ItemIcon(d.via and d.via.id or d.e.id))
         row.icon:Show()
         row.text:SetPoint("LEFT", DCOL.name, 0)
         row.text:SetWidth(DCOL.slot - DCOL.name - 8)
-        row.text:SetText((ItemText(d.e)))
+        row.text:SetText((d.via and (d.via.name .. " |cff999999for|r ") or "") .. (ItemText(d.e)))
         row.slot:SetText(NS.SlotLabel(d.e.slot))
         row.count:SetText("")
         return
@@ -837,7 +838,7 @@ local function Refresh()
     empty:Hide()
 
     if tab == "dungeons" then
-        local rows, others = NS.DungeonRows(set)
+        local rows, others = NS.DungeonRows(set, own)
         -- The dungeon you're in, and everything under it.
         local inHere = false
         for _, r in ipairs(rows or {}) do

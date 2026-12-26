@@ -38,14 +38,23 @@ local function ItemID(link)
 end
 
 -- This character's lists that still want the item: "Restoration, Head; kitty, Head".
+-- A piece a quest trades for a listed one counts too, while you don't hold it:
+-- "Ret, Head (for Soulforge Greathelm)".
 local function WantedBy(id)
-    local refs = id and NS.playerKey and NS.ItemIndex()[id]
-    if not refs then return nil end
-    local parts = {}
-    for _, ref in ipairs(refs) do
-        if ref.key == NS.playerKey and not NS.ItemDone(ref.e) then
-            parts[#parts + 1] = ref.set.name .. ", " .. NS.SlotLabel(ref.e.slot)
+    if not (id and NS.playerKey) then return nil end
+    local index, parts = NS.ItemIndex(), {}
+    local function Add(listed, traded)
+        for _, ref in ipairs(index[listed] or {}) do
+            if ref.key == NS.playerKey and not NS.ItemDone(ref.e) then
+                parts[#parts + 1] = ref.set.name .. ", " .. NS.SlotLabel(ref.e.slot)
+                    .. (traded and (" (for " .. tostring(ref.e.name or "a listed item") .. ")") or "")
+            end
         end
+    end
+    Add(id)
+    local rewards = NS.TradedInFor and NS.TradedInFor(id) or {}
+    if #rewards > 0 and NS.Count(id, true) == 0 then
+        for _, reward in ipairs(rewards) do Add(reward, true) end
     end
     return #parts > 0 and table.concat(parts, "; ") or nil
 end

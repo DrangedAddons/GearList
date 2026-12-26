@@ -359,6 +359,116 @@ local function Journal(id)
 end
 
 ---------------------------------------------------------
+--  SECTION: Quests that trade one piece of gear for another
+---------------------------------------------------------
+-- A quest that takes a piece of gear and gives one for the same slot: the Tier
+-- 0.5 line takes each Tier 0 piece for its upgrade. What such a reward needs is
+-- the piece the quest takes, so its row shows where that one comes from.
+--
+-- Read from DungeonJournal's quest chains: what each step takes and gives, a
+-- reward box opened to the pieces inside it. A reward is paired with the
+-- hand-in for the same equipment slot.
+local trades   -- rewardID -> { from = itemID, name, quest, id = questID, page, chain }; false = no journal
+local tradedIn -- hand-in itemID -> { rewardID, ... }
+
+local function EquipSlot(id)
+    local Instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not Instant then return nil end
+    local _, _, _, loc = Instant(id)
+    if type(loc) ~= "string" or loc == "" or loc == "INVTYPE_NON_EQUIP_IGNORE" then return nil end
+    return loc == "INVTYPE_ROBE" and "INVTYPE_CHEST" or loc
+end
+
+local function BuildTrades()
+    local FDJ = _G.ForeverDungeonJournal_NS
+    local DB = type(FDJ) == "table" and FDJ.DB
+    if type(DB) ~= "table" then return false end
+    local function T(v) return type(v) == "table" and v or {} end
+    local mine = UnitFactionGroup("player")
+    local boxes, chains = T(FDJ.BOX_CONTENTS), T(FDJ.QUEST_PREREQ_CHAINS)
+    local details, rewards = T(FDJ.QUEST_PREREQ_DETAILS), T(FDJ.PREREQ_REWARD_ITEMS_FALLBACK)
+    local out = {}
+    local function Pair(questID, quest, page, gives, takes, ours, chain)
+        local bySlot, names = {}, {}
+        for _, item in ipairs(T(takes)) do
+            local id = type(item) == "table" and tonumber(item[1])
+            local slot = id and EquipSlot(id)
+            if slot and not bySlot[slot] then bySlot[slot], names[id] = id, item[2] end
+        end
+        if not next(bySlot) then return end
+        local function Reward(id)
+            id = tonumber(id)
+            local from = id and bySlot[EquipSlot(id) or 0]
+            -- Each faction has the quest under its own id: yours wins, for the done check.
+            if from and from ~= id and (not out[id] or (ours and not out[id].ours)) then
+                out[id] = { from = from, name = names[from], quest = tostring(quest or "?"), id = questID, page = tostring(page),
+                    ours = ours, chain = chain }
+            end
+        end
+        for _, item in ipairs(T(gives)) do
+            if type(item) == "table" then
+                Reward(item[1])
+                for _, inside in ipairs(T(boxes[tonumber(item[1]) or 0])) do Reward(inside) end
+            end
+        end
+    end
+    for page, d in pairs(DB) do
+        for _, q in ipairs(T(type(d) == "table" and d.quests)) do
+            if type(q) == "table" then
+                local ours = q.faction == nil or q.faction == "Both" or q.faction == "Neutral" or q.faction == mine
+                local chain = d.questChainPage == true
+                Pair(q.id, q.name, page, q.rewardItems, q.requiredItems or { q.requiredItem }, ours, chain)
+                -- The steps before it are kept apart from the page's own quests.
+                for _, step in ipairs(T(chains[q.id])) do
+                    local id = type(step) == "table" and step.id
+                    if id and type(details[id]) == "table" and type(rewards[id]) == "table" then
+                        Pair(id, step.name or details[id].name, page, rewards[id].items, details[id].requiredItems, ours, chain)
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function Trade(id)
+    if trades == nil then
+        local ok, t = pcall(BuildTrades)
+        trades = ok and t or false
+        tradedIn = {}
+        for reward, t in pairs(trades or {}) do
+            tradedIn[t.from] = tradedIn[t.from] or {}
+            table.insert(tradedIn[t.from], reward)
+        end
+    end
+    return trades and trades[id] or nil
+end
+
+local function QuestDone(id)
+    local Done = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
+    if not Done or type(id) ~= "number" then return false end
+    local ok, done = pcall(Done, id)
+    return ok and done == true
+end
+
+-- The trade that still stands between you and the item: none once its quest is done.
+local function OpenTrade(id, own)
+    local t = Trade(id)
+    if t and own and QuestDone(t.id) then return nil end
+    return t
+end
+
+-- The listed items a piece of gear is handed in for: { rewardID, ... }.
+function NS.TradedInFor(id)
+    Trade(0)
+    local list = {}
+    for _, reward in ipairs(tradedIn[id] or {}) do
+        if OpenTrade(reward, true) then list[#list + 1] = reward end
+    end
+    return list
+end
+
+---------------------------------------------------------
 --  SECTION: Requirements from the item's tooltip
 ---------------------------------------------------------
 local reqCache = {} -- itemID -> { t, list }
@@ -563,7 +673,10 @@ end
 -- priced list for NS.TipTable. And the pieces themselves: vendor,
 -- recipe ({ r, prof, mats, unpriced }), journal, auction (price), reqs, and
 -- plan: "vendor", or the cheaper of "craft" and "auction".
-function NS.ItemSource(id, own)
+-- trade, when a quest gives the item for another piece of gear: { from, name,
+-- quest, id, page, have, source = that piece's own ItemSource }.
+-- inner: the call is for a trade's hand-in, which isn't followed any further.
+function NS.ItemSource(id, own, inner)
     local out = { parts = {}, kinds = {}, tip = {}, costs = {}, places = {} }
     -- Every part keeps its kind; the first part's icon and kind are the row's.
     local function Part(text, icon, kind)
@@ -572,9 +685,49 @@ function NS.ItemSource(id, own)
         if #out.parts == 1 then out.icon, out.kind = icon, kind end
     end
 
+    -- A piece a quest trades up from another: the row is about getting that
+    -- other piece. A vendor that also sells the reward stays in the tooltip and
+    -- out of the row: on Forever it sells the Tier 0.5 pieces once the quest
+    -- line is done, which is when OpenTrade stops returning the trade.
+    local trade = not inner and OpenTrade(id, own) or nil
+    local vendorLine
+    if trade then
+        local from = NS.ItemSource(trade.from, own, true)
+        local name = ItemName(trade.from, { [trade.from] = trade.name })
+        local have = own and NS.Count(trade.from, true) or nil
+        -- "Tier 0.5: Scholomance, Darkmaster Gandling": the quest line by its page in
+        -- the journal (a lone quest by its own name), then where the piece it takes
+        -- drops. The piece's name is in the tooltip; here it would push the place out
+        -- of the column.
+        local label = (trade.chain and trade.page or trade.quest) .. ": "
+        if have and have > 0 then
+            Part(label .. "hand in " .. name, ICON.quest, "quest")
+        else
+            Part(label .. (from.parts[1] or (name .. ", no source found")), ICON.quest, "quest")
+        end
+        out.tip[#out.tip + 1] = { trade.page .. ", Quest: " .. trade.quest }
+        out.tip[#out.tip + 1] = { "Takes " .. name .. (have and Have(have, 1) or "") .. ((have and have > 0) and "" or ", which comes from:") }
+        if not (have and have > 0) then
+            for _, line in ipairs(from.tip) do
+                out.tip[#out.tip + 1] = line.table and line or { "  " .. tostring(line[1]), line[2] }
+            end
+            for _, place in ipairs(from.places) do out.places[#out.places + 1] = place end
+            out.cost, out.costSort = from.cost, from.costSort
+        end
+        out.trade = { from = trade.from, name = name, quest = trade.quest, id = trade.id, page = trade.page, have = have, source = from }
+    end
+
     -- What a merchant window showed you beats the built-in table.
     local v = NS.db.vendors[id] or (NS.VENDORS and NS.VENDORS[id])
-    if v then
+    if v and trade then
+        local zone = VendorZone(v)
+        local bits = {}
+        for _, c in ipairs(v.costs or {}) do bits[#bits + 1] = c.n .. " " .. CostName(c) end
+        if v.gold then bits[#bits + 1] = Money(v.gold) end
+        vendorLine = { "Sold by " .. (v.npc or "a vendor") .. (zone and (" (" .. zone .. ")") or ""),
+            #bits > 0 and table.concat(bits, " + ") or nil }
+        out.vendor = v
+    elseif v then
         local zone = VendorZone(v)
         local bits = {}
         for _, c in ipairs(v.costs or {}) do
@@ -630,22 +783,29 @@ function NS.ItemSource(id, own)
     if r then AddRecipe(out, r, profName, names, own, true) end
 
     out.journal = Journal(id)
-    for n, j in ipairs(out.journal or {}) do
+    local first = true
+    for _, j in ipairs(out.journal or {}) do
         -- A drop: the place first, then who, "Stratholme, Ramstein the Gorger". A quest:
         -- its name alone, since the icon says it's a quest. The tooltip spells both out.
-        local text = j.where .. ", " .. (j.kind == "quest" and "Quest: " or "") .. j.who
-        out.places[#out.places + 1] = j.where
-        if n == 1 then
-            if j.kind == "quest" then Part(j.who, ICON.quest, "quest") else Part(text, ICON.drop, "drop") end
+        -- The trade's own quest has been said already.
+        if not (trade and j.kind == "quest" and j.who == trade.quest) then
+            local text = j.where .. ", " .. (j.kind == "quest" and "Quest: " or "") .. j.who
+            out.places[#out.places + 1] = j.where
+            if first then
+                if j.kind == "quest" then Part(j.who, ICON.quest, "quest") else Part(text, ICON.drop, "drop") end
+            end
+            first = false
+            out.tip[#out.tip + 1] = { text }
         end
-        out.tip[#out.tip + 1] = { text }
     end
+    if vendorLine then out.tip[#out.tip + 1] = vendorLine end
 
     -- Questie fills in what the journal doesn't have: quests outside its dungeons,
     -- drops it doesn't list, and who sells an item whose price isn't known yet.
     local q = Questie(id)
     if q then
         local inJournal, journalDrop = {}, false
+        if trade then inJournal[trade.quest] = true end
         for _, j in ipairs(out.journal or {}) do
             if j.kind == "quest" then inJournal[j.who] = true else journalDrop = true end
         end
@@ -686,7 +846,9 @@ function NS.ItemSource(id, own)
     end
 
     -- How you'd pay for it: the vendor if one sells it, else the cheaper of making and buying.
-    if out.vendor then
+    if trade then
+        out.plan = "trade"
+    elseif out.vendor then
         out.plan = "vendor"
     elseif out.recipe and (not out.auction or (out.recipe.mats and out.recipe.mats <= out.auction)) then
         out.plan = "craft"
@@ -989,16 +1151,24 @@ end
 -- and under each its bosses in the dungeon's own order (quests after them)
 -- with the item each one gives.
 --   { dungeon = name, count = wanted items there }
---   { who = boss or "Quest: name", first = first row for that boss, e = the list entry }
+--   { who = boss or "Quest: name", first = first row for that boss, e = the list entry,
+--     via = { id, name } when what drops there is the piece a quest trades for it }
 -- Also returns how many missing items have no dungeon source. nil when
 -- DungeonJournal isn't loaded.
-function NS.DungeonRows(set)
+function NS.DungeonRows(set, own)
     Journal(0)
     if not journal then return nil end
     local byName, dungeons, others, seq = {}, {}, 0, 0
     for _, e in ipairs(set.items) do
         if not NS.ItemDone(e) then
-            local drops = journal[e.id]
+            local drops, via = journal[e.id], nil
+            local trade = OpenTrade(e.id, own)
+            if trade then
+                -- Nothing left to farm once you hold the piece to hand in.
+                local held = own and NS.Count(trade.from, true) > 0
+                drops = not held and journal[trade.from] or nil
+                via = { id = trade.from, name = ItemName(trade.from, { [trade.from] = trade.name }) }
+            end
             if not drops then others = others + 1 end
             for _, j in ipairs(drops or {}) do
                 local d = byName[j.where]
@@ -1014,7 +1184,7 @@ function NS.DungeonRows(set)
                 end
                 seq = seq + 1
                 d.entries[#d.entries + 1] = {
-                    who = (j.kind == "quest" and "Quest: " or "") .. j.who, ord = j.ord or 0, seq = seq, e = e,
+                    who = (j.kind == "quest" and "Quest: " or "") .. j.who, ord = j.ord or 0, seq = seq, e = e, via = via,
                 }
             end
         end
@@ -1033,7 +1203,7 @@ function NS.DungeonRows(set)
         end)
         local last
         for _, x in ipairs(d.entries) do
-            rows[#rows + 1] = { who = x.who, first = x.who ~= last, e = x.e }
+            rows[#rows + 1] = { who = x.who, first = x.who ~= last, e = x.e, via = x.via }
             last = x.who
         end
     end

@@ -60,6 +60,7 @@ Swaps the list for the missing items by dungeon. The dungeon with the most items
 | Vendor cost: gold, currencies, token items, and how many you have | A built-in table of every vendor-sold weapon and armor piece of uncommon quality or better (about 2,000 items), plus whatever a merchant window shows you, which is remembered for the whole account and wins over the table |
 | Recipe, skill, pattern seller, materials with prices | CraftRoute's recipes, Auctionator's prices |
 | Dungeon boss or quest | DungeonJournal's loot tables |
+| A piece a quest trades up, like Tier 0.5 from Tier 0 | DungeonJournal's quest chains: the row shows where the piece to hand in drops |
 | Quest rewards anywhere, drops outside those dungeons, world drops, who sells an item | Questie's database |
 | Auction price for bind-on-equip items | Auctionator |
 | Reputation and profession requirements, red while unmet | The item's own tooltip |

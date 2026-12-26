@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.0
+- A Tier 0.5 piece no longer shows as "Vendor" with a gold price. Its row has the quest icon and reads "Tier 0.5:" followed by where the Tier 0 piece it's traded for drops, e.g. "Tier 0.5: Scholomance, Darkmaster Gandling". The row lights up when you're in that dungeon.
+- Its tooltip names the quest step, the Tier 0 piece it takes with how many you have, that piece's sources, and the vendor last.
+- Once you hold the Tier 0 piece the row says "Tier 0.5: hand in" and its name.
+- Once that quest step is done on the character, the row goes back to the vendor and its price.
+- The Dungeons tab lists the piece under the boss that drops its Tier 0 version, as "Lightforge Helm for Soulforge Greathelm".
+- The drop alert fires for the Tier 0 piece too, while you don't hold one: "Ret, Head (for Soulforge Greathelm)".
+- This comes from DungeonJournal's quest chains, for every class and both factions: any quest that takes a piece of gear and gives one for the same slot is read this way.
+
 ## 0.15.1
 - Fix: raid drops showed as "Missing" unless Questie happened to know the boss. Since 0.13.1 only pages in DungeonJournal's dungeon list were read, and it keeps raids (Hyjal Summit, Barrow Deeps, Onyxia's Lair) and quest chains (Onyxia Attunement, Tier 0.5, Alterac Valley) in other lists. Every page counts again except the journal's own loot filter and recipe search pages, which are told by their flags and borrowed bosses.
 - Raid items are back in the Dungeons tab too, under the raid's name with its bosses in order.

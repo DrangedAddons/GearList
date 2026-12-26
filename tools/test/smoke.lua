@@ -40,6 +40,12 @@ local NAMES = {
     [14344] = "Large Brilliant Shard", [12753] = "Skin of Shadow",
     [11645] = "Lesser Arcanum of Voracity", [11647] = "Lesser Arcanum of Voracity", [11737] = "Libram of Voracity",
     [11754] = "Black Diamond", [11951] = "Whipper Root Tuber", [11563] = "Crystal Force",
+    [16716] = "Wildheart Belt",
+}
+-- Equipment slots, for pairing what a quest takes with what it gives.
+local EQUIPLOC = {
+    [226780] = "INVTYPE_WAIST", [16716] = "INVTYPE_WAIST", [226784] = "INVTYPE_HAND", [16717] = "INVTYPE_HAND",
+    [226783] = "INVTYPE_ROBE", [16706] = "INVTYPE_CHEST", [226786] = "INVTYPE_HEAD",
 }
 local BOE = { [252561] = true }
 local function Link(id, ench)
@@ -69,6 +75,7 @@ C_Item = {
         return n, Link(id), 4, 60, 60, "Armor", "Leather", 1, "INVTYPE_HEAD", 1, 0, 4, 2, BOE[id] and 2 or 1
     end,
     GetItemIconByID = function() return 12345 end,
+    GetItemInfoInstant = function(id) return id, "Armor", "Leather", EQUIPLOC[id] or "", 12345 end,
     GetItemSpell = function(id) -- the spell an item's use casts
         local spell = ({ [18330] = 22844, [11645] = 15404, [11647] = 15406 })[id]
         if spell then return "Use", spell end
@@ -103,7 +110,7 @@ ForeverDungeonJournal_NS = { DB = { Scholomance = {
     bosses = { { name = "Darkmaster Gandling", loot = { { 18386, "Padre's Trousers", "Legs", 3 } } } },
 }, Stratholme = {
     bosses = {
-        { name = "Baroness Anastari", loot = { { 13360, "Gift of the Elven Magi", "Main Hand", 3 } } },
+        { name = "Baroness Anastari", loot = { { 13360, "Gift of the Elven Magi", "Main Hand", 3 }, { 16716, "Wildheart Belt", "Waist, Leather", 3 } } },
         { name = "Ramstein the Gorger", loot = { { 18723, "Animated Chain Necklace", "Neck", 3 } } },
     },
     quests = {
@@ -134,6 +141,22 @@ do
     DB["Onyxia Attunement"] = { questChainPage = true, quests = {
         { name = "Blood of the Black Dragon Champion", additionalRewardItems = { { 16309, "Drakefire Amulet", 4 } } },
     } }
+    -- A quest line that trades gear for gear, each faction under its own quest
+    -- ids. The last step is on the page; the step before it is in the chain
+    -- tables, and its reward is a box of two pieces. Done until a test undoes it.
+    QDONE = { [8905] = true, [8999] = true }
+    local function Last(id, faction)
+        return { id = id, name = "Saving the Best for Last", faction = faction, classOnly = "DRUID",
+            requiredItems = { { 16706, "Wildheart Vest", 3, "Tier 0" } }, rewardItems = { { 227387, "Mender's Helm and Chestpiece Set", 3 } } }
+    end
+    DB["Tier 0.5"] = { questChainPage = true, bosses = {}, quests = { Last(9000, "Horde"), Last(8999, "Alliance") } }
+    local FDJ = ForeverDungeonJournal_NS
+    FDJ.BOX_CONTENTS = { [227387] = { 226786, 226783 }, [227340] = { 226784, 226780 } }
+    FDJ.QUEST_PREREQ_CHAINS = { [9000] = { { id = 8906, name = "Just Compensation" } }, [8999] = { { id = 8905, name = "Just Compensation" } } }
+    local step = { requiredItems = { { 16716, "Wildheart Belt", 3, "Tier 0" }, { 16717, "Wildheart Gloves", 3, "Tier 0" } } }
+    FDJ.QUEST_PREREQ_DETAILS = { [8906] = step, [8905] = step }
+    local box = { items = { { 227340, "Mender's Gloves and Belt Set", 3 } }, choice = true }
+    FDJ.PREREQ_REWARD_ITEMS_FALLBACK = { [8906] = box, [8905] = box }
     -- Loot several bosses share isn't in any boss's own list.
     ForeverDungeonJournal_NS.GetBossSharedLoot = function(dungeon, boss)
         if dungeon == "Scholomance" and boss.name == "Darkmaster Gandling" then
@@ -196,7 +219,8 @@ local QTEXT = { [7484] = { "Bring a Libram of Focus, 1 Pristine Black Diamond, 4
 MONEY = 10000
 function GetMoney() return MONEY end
 GAME_OBJECTIVES = {}
-C_QuestLog = { GetQuestObjectives = function(id) return GAME_OBJECTIVES[id] end }
+C_QuestLog = { GetQuestObjectives = function(id) return GAME_OBJECTIVES[id] end,
+    IsQuestFlaggedCompleted = function(id) return QDONE[id] == true end }
 local QUESTS = {
     [7484] = { "Libram of Focus", 0, 2557 }, [4484] = { "Libram of Voracity", 0, 46 },
     [5944] = { "In Dreams", 0, 28 }, [9001] = { "For the Horde", 178, 0 }, [9002] = { "Penelope's Errand", 77, -22 },
@@ -970,6 +994,71 @@ Check(#PRINTED == 5 and PRINTED[5]:find("would be announced", 1, true) and row.n
 NS.DeleteSet(KEY, "second")
 db.dropSound = true
 Check(NS.dropError == nil, "drop: no errors caught")
+
+-- A piece a quest trades for another (Tier 0.5 for Tier 0): the row is about the piece it takes
+local cord = Entry(226780)
+src = NS.ItemSource(226780, true)
+Check(src.parts[1] == "Vendor" and not src.trade, "trade: with its quest done the vendor is the way to get it")
+QDONE = {}
+src = NS.ItemSource(226780, true)
+Check(src.kind == "quest" and src.parts[1] == "Tier 0.5: Stratholme, Baroness Anastari" and #src.parts == 1,
+    "trade: the row names the quest line and where the piece it takes drops (" .. tostring(src.parts[1]) .. ")")
+Check(src.cost == nil and src.plan == "trade" and src.places[1] == "Stratholme" and src.vendor ~= nil,
+    "trade: no vendor price in the row, and the place is where the hand-in drops")
+Check(src.trade.from == 16716 and src.trade.quest == "Just Compensation" and src.trade.id == 8905 and src.trade.page == "Tier 0.5",
+    "trade: paired by slot out of the step's reward box, under your faction's quest id (" .. tostring(src.trade.id) .. ")")
+Check(src.tip[1][1] == "Tier 0.5, Quest: Just Compensation" and src.tip[2][1]:find("Takes Wildheart Belt", 1, true)
+    and src.tip[2][1]:find("have 0", 1, true) and src.tip[3][1] == "  Stratholme, Baroness Anastari"
+    and src.tip[4][1] == "Sold by a vendor" and src.tip[4][2] == NS.Money(250000),
+    "trade: tooltip has the quest, the hand-in, its source and the vendor last")
+local other = NS.ItemSource(226780, false)
+Check(other.trade and not other.tip[2][1]:find("have", 1, true), "trade: another character's list shows it without counts")
+local robe = NS.ItemSource(226783, true)
+Check(robe.trade and robe.trade.from == 16706 and robe.trade.quest == "Saving the Best for Last" and robe.trade.id == 8999,
+    "trade: the page's own quest pairs too, a robe with a chest piece")
+Check(NS.ItemSource(16716, true).trade == nil and #NS.TradedInFor(16716) == 1 and NS.TradedInFor(16716)[1] == 226780,
+    "trade: the hand-in itself is an ordinary drop, and knows what it's handed in for")
+
+local function CordRow()
+    for _, r in ipairs((NS.DungeonRows(resto, true))) do
+        if r.e and r.e.id == 226780 then return r end
+    end
+end
+local cr = CordRow()
+Check(cr and cr.who == "Baroness Anastari" and cr.via and cr.via.id == 16716 and cr.via.name == "Wildheart Belt",
+    "trade: Dungeons lists it under the boss that drops the hand-in")
+db.active[KEY], db.tab = "resto", "dungeons"
+NS.Changed()
+local seen
+for _, r in ipairs(GearListFrame.dungeonList.rows) do
+    local t = r.text:GetText() or ""
+    if t:find("Wildheart Belt", 1, true) and t:find("for", 1, true) and t:find("Feralheart Cord", 1, true) then seen = true end
+end
+Check(seen, "trade: its Dungeons row reads as the hand-in, for the listed item")
+db.tab = "gear"
+NS.Changed()
+
+NOW = NOW + 60
+PRINTED = {}
+LOOT = { { link = Link(16716), guid = "Creature-77" } }
+FireEvent("LOOT_READY")
+shown, row = Banners()
+Check(#PRINTED == 1 and PRINTED[1]:find("resto, Waist (for Feralheart Cord)", 1, true) and row.name:GetText():find("Wildheart Belt", 1, true),
+    "trade: the hand-in dropping gets the alert, naming what it's for (" .. tostring(PRINTED[1]) .. ")")
+
+BANK[16716] = 1
+src = NS.ItemSource(226780, true)
+Check(src.parts[1] == "Tier 0.5: hand in Wildheart Belt" and #src.places == 0 and src.tip[2][1]:find("have 1", 1, true) and src.tip[3][1] == "Sold by a vendor",
+    "trade: holding the hand-in, the row says to hand it in")
+Check(CordRow() == nil, "trade: and it's off the Dungeons list")
+NOW = NOW + 60
+PRINTED = {}
+LOOT = { { link = Link(16716), guid = "Creature-78" } }
+FireEvent("LOOT_READY")
+Check(#PRINTED == 0, "trade: no alert for a hand-in you already hold")
+BANK[16716] = nil
+QDONE = { [8905] = true, [8999] = true }
+Check(NS.dropError == nil and not NS.ItemDone(cord), "trade: no errors caught")
 
 -- Settings
 SlashCmdList.GEARLIST("config")
