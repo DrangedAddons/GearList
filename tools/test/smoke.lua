@@ -126,7 +126,20 @@ do
     end
     DB["Loot Filter Results"] = { quests = {}, bosses = Borrowed(), lootFilterPage = true }
     DB["__FDJ_RECIPE_SEARCH__"] = { bosses = Borrowed() }
-    DB["Some Later Page"] = { bosses = { { name = "Nobody", loot = { { 18723, "Animated Chain Necklace", "Neck", 3 } } } } }
+    -- Raids and quest chains are pages the journal's dungeon list (ORDER) doesn't have.
+    DB["Hyjal Summit"] = { raidPage = true, bosses = {
+        { name = "Elder Minderel", loot = { { 278317, "Shroud of Vitality", "Back", 4 } } },
+        { name = "Trash Drops", trash = true, loot = { { 279518, "Nordrassil's Ward", "Finger", 4 } } },
+    }, quests = {} }
+    DB["Onyxia Attunement"] = { questChainPage = true, quests = {
+        { name = "Blood of the Black Dragon Champion", additionalRewardItems = { { 16309, "Drakefire Amulet", 4 } } },
+    } }
+    -- Loot several bosses share isn't in any boss's own list.
+    ForeverDungeonJournal_NS.GetBossSharedLoot = function(dungeon, boss)
+        if dungeon == "Scholomance" and boss.name == "Darkmaster Gandling" then
+            return { { 271718, "Linken's Boots of Iron", "Feet, Mail", 3 } }
+        end
+    end
     table.insert(DB.Stratholme.bosses, { name = "Recipes", trash = true, recipeTab = true,
         loot = { { 18723, "Animated Chain Necklace", "Neck", 3 } } })
     ForeverDungeonJournal_NS.ORDER = { "Scholomance", "Stratholme", "Loot Filter Results", "__FDJ_RECIPE_SEARCH__" }
@@ -649,9 +662,18 @@ Check(others == 9, "dungeons: " .. tostring(others) .. " missing items have no d
 local pages = 0
 for _, r in ipairs(rows) do
     if r.dungeon and r.dungeon ~= "Stratholme" and r.dungeon ~= "Scholomance" then pages = pages + 1 end
-    if r.who == "Recipes" or r.who == "Nobody" then pages = pages + 1 end
+    if r.who == "Recipes" then pages = pages + 1 end
 end
 Check(#rows == 6 and pages == 0, "dungeons: the journal's loot filter and recipe pages aren't listed as dungeons")
+local cloak, ward = NS.ItemSource(278317, true), NS.ItemSource(279518, true)
+Check(cloak.parts[1] == "Hyjal Summit, Elder Minderel" and cloak.kind == "drop" and cloak.places[1] == "Hyjal Summit",
+    "sources: a raid boss's drop, though the journal's dungeon list has no raids: " .. tostring(cloak.parts[1]))
+Check(ward.parts[1] == "Hyjal Summit, Trash Drops", "sources: a raid's trash drop")
+local amulet = NS.ItemSource(16309, true)
+Check(amulet.kind == "quest" and amulet.parts[1] == "Blood of the Black Dragon Champion",
+    "sources: a quest chain page's reward, kept apart from its main rewards")
+local boots = NS.ItemSource(271718, true)
+Check(boots.parts[1] == "Scholomance, Darkmaster Gandling" and #boots.journal == 1, "sources: loot the journal keeps as shared between bosses")
 local neck = NS.ItemSource(18723, true)
 Check(#neck.places == 1 and neck.places[1] == "Stratholme" and #neck.journal == 1, "sources: one source for the necklace, its real dungeon")
 db.tab = "dungeons"

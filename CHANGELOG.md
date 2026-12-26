@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1
+- Fix: raid drops showed as "Missing" unless Questie happened to know the boss. Since 0.13.1 only pages in DungeonJournal's dungeon list were read, and it keeps raids (Hyjal Summit, Barrow Deeps, Onyxia's Lair) and quest chains (Onyxia Attunement, Tier 0.5, Alterac Valley) in other lists. Every page counts again except the journal's own loot filter and recipe search pages, which are told by their flags and borrowed bosses.
+- Raid items are back in the Dungeons tab too, under the raid's name with its bosses in order.
+- Loot that DungeonJournal keeps as shared between several bosses is read now, and so are a quest's additional reward items.
+
 ## 0.15.0
 - The enchant tooltip lists reagents the way TooltipExtras does on a recipe link. The spell's own "Reagents:" line is replaced by a priced list: a row per reagent ("3 x Greater Nether Essence (1g 63s 97c)") with its cost in a column that lines up, then a ruled Total. The spell's description follows, then the profession and skill, the formula's seller and the verdict.
 - On your own list a row is red while you're short and green once you have enough, with how many you have after it.

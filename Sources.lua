@@ -291,26 +291,29 @@ local function BuildJournal()
     if type(DB) ~= "table" then return false end
     local mine = UnitFactionGroup("player")
     local idx = {}
+    local Shared = type(FDJ.GetBossSharedLoot) == "function" and FDJ.GetBossSharedLoot or function() end
     -- ord: the boss's place in the dungeon's own order; quests after the bosses.
     local function Add(id, kind, who, where, ord)
-        if type(id) ~= "number" then return end
+        id = tonumber(id)
+        if not id or id <= 0 then return end
+        who, where = tostring(who or "?"), tostring(where)
         idx[id] = idx[id] or {}
-        table.insert(idx[id], { kind = kind, who = tostring(who or "?"), where = tostring(where), ord = ord })
+        for _, have in ipairs(idx[id]) do
+            if have.kind == kind and have.who == who and have.where == where then return end
+        end
+        table.insert(idx[id], { kind = kind, who = who, where = where, ord = ord })
     end
     -- The journal also keeps pages of its own in this table as if they were
     -- dungeons: its loot filter's results ("Loot Filter Results") and its recipe
-    -- search, each a list of bosses borrowed from the real dungeons. A dungeon
-    -- counts when the journal's own list of dungeons (ORDER) has it, when it
-    -- isn't flagged as one of those pages, and when none of its bosses is
-    -- borrowed (a borrowed boss names its real dungeon in fdjDungeon).
-    local real
-    if type(FDJ.ORDER) == "table" and #FDJ.ORDER > 0 then
-        real = {}
-        for _, name in ipairs(FDJ.ORDER) do real[name] = true end
-    end
+    -- search, each a list of bosses borrowed from the real dungeons. Those are
+    -- told by what they are: a flag, a "__" name, or a borrowed boss (it names
+    -- its real dungeon in fdjDungeon). Every other page counts. The journal
+    -- files dungeons (ORDER), raids (RAIDS) and quest chains in separate lists,
+    -- so no one list of its pages is read here: 0.13.1 went by ORDER and lost
+    -- every raid drop.
     local function IsPage(name, d)
-        if real and not real[name] then return true end
         if d.lootFilterPage or d.recipeSearch then return true end
+        if type(name) == "string" and name:sub(1, 2) == "__" then return true end
         for _, boss in ipairs(type(d.bosses) == "table" and d.bosses or {}) do
             if type(boss) == "table" and boss.fdjDungeon ~= nil then return true end
         end
@@ -324,12 +327,21 @@ local function BuildJournal()
                 for _, loot in ipairs(loots) do
                     if type(loot) == "table" then Add(loot[1], "drop", boss.name, dungeon, n) end
                 end
+                -- Loot several bosses share is taken out of their own lists and kept apart.
+                if type(boss) == "table" and not boss.recipeTab then
+                    local ok, shared = pcall(Shared, dungeon, boss)
+                    for _, loot in ipairs(ok and type(shared) == "table" and shared or {}) do
+                        if type(loot) == "table" then Add(loot[1], "drop", boss.name, dungeon, n) end
+                    end
+                end
             end
             for n, q in ipairs(type(d.quests) == "table" and d.quests or {}) do
                 -- A quest for the other faction is no use to you.
-                if type(q) == "table" and (q.faction == nil or q.faction == "Both" or q.faction == mine) then
-                    for _, reward in ipairs(type(q.rewardItems) == "table" and q.rewardItems or {}) do
-                        if type(reward) == "table" then Add(reward[1], "quest", q.name, dungeon, 1000 + n) end
+                if type(q) == "table" and (q.faction == nil or q.faction == "Both" or q.faction == "Neutral" or q.faction == mine) then
+                    for _, key in ipairs({ "rewardItems", "additionalRewardItems" }) do
+                        for _, reward in ipairs(type(q[key]) == "table" and q[key] or {}) do
+                            if type(reward) == "table" then Add(reward[1], "quest", q.name, dungeon, 1000 + n) end
+                        end
                     end
                 end
             end
